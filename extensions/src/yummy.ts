@@ -3,14 +3,14 @@
 // Each video is a third-party player iframe (Kodik, CVH, Sibnet, Aksor, Alloha); the playable ones are
 // resolved through the shared player modules.
 import { CVH_HOSTS, cvhDubQualities, cvhKey, isCvh, parseCvh, resolveCvh } from "./players/cvh";
-import { isKodik, KODIK_HOSTS, resolveKodik } from "./players/kodik";
+import { isKodik, kodikAtEpisode, kodikSeasonEpisodes, KODIK_HOSTS, resolveKodik } from "./players/kodik";
 import { isSibnet, resolveSibnet, SIBNET_HOSTS } from "./players/sibnet";
 import type { Ctx, Dub, EpisodeList, Manifest, Match, SearchQuery, Stream } from "./types";
 
 export const manifest: Manifest = {
   id: "yummy",
   name: "YummyAnime",
-  version: "0.1.2",
+  version: "0.1.3",
   apiVersion: 1,
   domains: ["https://api.yani.tv", "https://ru.yummyani.me/api"],
   allowedHosts: [...KODIK_HOSTS, ...CVH_HOSTS, ...SIBNET_HOSTS],
@@ -55,7 +55,7 @@ interface ApiVideo {
 }
 
 /** One playable video, kept small because the whole list is cached between episodes() and resolve(). */
-interface Entry {
+export interface Entry {
   n: number;
   dub: string;
   url: string;
@@ -147,8 +147,32 @@ async function videos(id: string, ctx: Ctx): Promise<Entry[]> {
   }
   const list = await api<ApiVideo[]>(`/anime/${encodeURIComponent(id)}/videos`, ctx);
   const entries = (list ?? []).map(toEntry).filter((e): e is Entry => e !== undefined);
+  entries.push(...(await kodikTail(entries, ctx)));
   await ctx.kv.set(key, JSON.stringify(entries), VIDEOS_TTL);
   return entries;
+}
+
+/**
+ * Episodes Kodik has past the last one the site lists, per dub. The site stops listing long
+ * ongoing titles (Swallowed Star 4 stood at 178 for a year while Kodik went on to 226); the
+ * dub's season embed is the same for every episode, so the rest are the same address at another
+ * number.
+ */
+export async function kodikTail(entries: Entry[], ctx: Ctx): Promise<Entry[]> {
+  const last = new Map<string, Entry>();
+  const top = new Map<string, number>();
+  for (const e of entries) {
+    top.set(e.dub, Math.max(top.get(e.dub) ?? 0, e.n));
+    if (e.player === "kodik" && /\/(season|serial)\//.test(e.url) && e.n >= (last.get(e.dub)?.n ?? 0)) last.set(e.dub, e);
+  }
+  const tails = await Promise.all(
+    [...last.values()].map(async (e) =>
+      (await kodikSeasonEpisodes(e.url, ctx))
+        .filter((n) => n > (top.get(e.dub) ?? 0))
+        .map((n): Entry => ({ n, dub: e.dub, url: kodikAtEpisode(e.url, n), player: "kodik" })),
+    ),
+  );
+  return tails.flat();
 }
 
 /** "Озвучка AniDUB" is a voice-over by AniDUB, "Субтитры Crunchyroll" are subtitles. */

@@ -153,10 +153,10 @@
     {
       "id": "yummy",
       "name": "YummyAnime",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "apiVersion": 1,
       "file": "yummy.js",
-      "sha256": "021b67206fad820511faa376604408181954b372b57445f8875fb20ac1fcc21f",
+      "sha256": "120531d356c99d0ef947c6a230eed0cfcf975ed4a104b69d0c89724129e4ea3b",
       "domains": [
         "https://api.yani.tv",
         "https://ru.yummyani.me/api"

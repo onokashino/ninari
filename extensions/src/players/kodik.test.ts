@@ -1,7 +1,7 @@
 // Kodik player: cipher and page parsing offline, then live resolves against kodikplayer.com.
 import { describe, expect, test } from "bun:test";
 import { makeCtx } from "../testing/host";
-import { decodeLink, isKodik, KODIK_HOSTS, parsePage, parseScript, qualityOf, resolveKodik } from "./kodik";
+import { decodeLink, isKodik, kodikAtEpisode, seasonEpisodes, KODIK_HOSTS, parsePage, parseScript, qualityOf, resolveKodik } from "./kodik";
 
 const ctx = makeCtx("https://kodikplayer.com");
 const b64 = (s: string) => atob(s);
@@ -69,6 +69,25 @@ describe("kodik (offline)", () => {
     expect(qualityOf("720", "https://cloud.solodcdn.com/x/e2:1/720.mp4:hls:manifest.m3u8")).toBe(720);
     expect(qualityOf("360", "https://cdn.example/x/stream.m3u8")).toBe(360);
     expect(qualityOf("auto", "https://cdn.example/x/stream.m3u8")).toBeUndefined();
+  });
+
+  test("reads a season embed's own episode list", () => {
+    const html = `<div class="serial-seasons-box"><select><option value="4">4 сезон</option></select></div>
+      <div class="serial-series-box">
+        <select>
+            <option
+              value="1" data-id="1">1 серия</option>
+            <option
+              value="225" data-id="3" data-other-translation="true">225 серия</option>
+            <option
+              value="226" data-id="2" data-other-translation="false" selected="selected">226 серия</option>
+        </select>
+      </div>`;
+    expect(seasonEpisodes(html)).toEqual([1, 226]);
+    expect(seasonEpisodes("<html></html>")).toEqual([]);
+    expect(kodikAtEpisode("https://kodikplayer.com/season/1/h/720p?only_episode=true&episode=178", 200)).toBe(
+      "https://kodikplayer.com/season/1/h/720p?only_episode=true&episode=200",
+    );
   });
 
   test("recognizes Kodik embeds on every domain", () => {

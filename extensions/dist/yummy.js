@@ -445,6 +445,23 @@ async function resolveOn(url, opts, ctx) {
     await ctx.kv.set(SHIFT_KEY, String(shift));
   return streams;
 }
+function seasonEpisodes(html) {
+  const box = /class="serial-series-box"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1] ?? "";
+  return [...box.matchAll(/<option\s+value="(\d+)"([^>]*)>/g)].filter((m) => !/data-other-translation="true"/.test(m[2])).map((m) => Number(m[1]));
+}
+var kodikAtEpisode = (url, n) => withQuery(url, { episode: String(n) });
+async function kodikSeasonEpisodes(embedUrl, ctx) {
+  if (!/\/(season|serial)\//.test(embedUrl))
+    return [];
+  const url = candidateUrls(embedUrl, {})[0].split("?")[0];
+  try {
+    const res = await ctx.fetch(url, { headers: { "User-Agent": UA, Accept: "text/html,*/*" } });
+    return res.ok ? seasonEpisodes(await res.text()) : [];
+  } catch (e) {
+    ctx.log(`kodik: no episode list at ${url}: ${String(e)}`);
+    return [];
+  }
+}
 async function resolveKodik(embedUrl, ctx, opts = {}) {
   const urls = candidateUrls(embedUrl, opts);
   let last;
@@ -509,7 +526,7 @@ async function resolveSibnet(embedUrl, ctx) {
 var manifest = {
   id: "yummy",
   name: "YummyAnime",
-  version: "0.1.2",
+  version: "0.1.3",
   apiVersion: 1,
   domains: ["https://api.yani.tv", "https://ru.yummyani.me/api"],
   allowedHosts: [...KODIK_HOSTS, ...CVH_HOSTS, ...SIBNET_HOSTS]
@@ -594,8 +611,20 @@ async function videos(id, ctx) {
   }
   const list = await api(`/anime/${encodeURIComponent(id)}/videos`, ctx);
   const entries = (list ?? []).map(toEntry).filter((e) => e !== undefined);
+  entries.push(...await kodikTail(entries, ctx));
   await ctx.kv.set(key, JSON.stringify(entries), VIDEOS_TTL);
   return entries;
+}
+async function kodikTail(entries, ctx) {
+  const last = new Map;
+  const top = new Map;
+  for (const e of entries) {
+    top.set(e.dub, Math.max(top.get(e.dub) ?? 0, e.n));
+    if (e.player === "kodik" && /\/(season|serial)\//.test(e.url) && e.n >= (last.get(e.dub)?.n ?? 0))
+      last.set(e.dub, e);
+  }
+  const tails = await Promise.all([...last.values()].map(async (e) => (await kodikSeasonEpisodes(e.url, ctx)).filter((n) => n > (top.get(e.dub) ?? 0)).map((n) => ({ n, dub: e.dub, url: kodikAtEpisode(e.url, n), player: "kodik" }))));
+  return tails.flat();
 }
 function dubOf(raw) {
   const sub = /^Субтитры\s*(.*)$/i.exec(raw);
@@ -679,6 +708,7 @@ async function resolve(m, episode, dubId, ctx) {
 }
 export {
   episodes,
+  kodikTail,
   manifest,
   resolve,
   search

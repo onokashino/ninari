@@ -306,6 +306,38 @@ async function resolveOn(url: string, opts: KodikOptions, ctx: Ctx): Promise<Str
 }
 
 /**
+ * The episode numbers a season embed lists itself (its "N серия" select), without the ones it
+ * would play in another team's voice (`data-other-translation="true"`).
+ */
+export function seasonEpisodes(html: string): number[] {
+  const box = /class="serial-series-box"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1] ?? "";
+  return [...box.matchAll(/<option\s+value="(\d+)"([^>]*)>/g)]
+    .filter((m) => !/data-other-translation="true"/.test(m[2]))
+    .map((m) => Number(m[1]));
+}
+
+/** A season embed's address opened at episode `n`. */
+export const kodikAtEpisode = (url: string, n: number) => withQuery(url, { episode: String(n) });
+
+/**
+ * The episodes Kodik has in a season embed. A catalog that lists episodes one by one can fall
+ * behind the player (a year behind, for long donghua): the player's own list is the truth.
+ * Empty for an embed that is not a season, or when the page cannot be read.
+ */
+export async function kodikSeasonEpisodes(embedUrl: string, ctx: Ctx): Promise<number[]> {
+  if (!/\/(season|serial)\//.test(embedUrl)) return [];
+  // Without the catalog's "only this episode" switches, which hide the list.
+  const url = candidateUrls(embedUrl, {})[0].split("?")[0];
+  try {
+    const res = await ctx.fetch(url, { headers: { "User-Agent": UA, Accept: "text/html,*/*" } });
+    return res.ok ? seasonEpisodes(await res.text()) : [];
+  } catch (e) {
+    ctx.log(`kodik: no episode list at ${url}: ${String(e)}`);
+    return [];
+  }
+}
+
+/**
  * Resolves a Kodik embed (https or protocol-relative, any Kodik domain) into HLS streams, best first.
  * Links are bound to the requesting IP and expire within hours, so resolve right before playback.
  */
